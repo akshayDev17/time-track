@@ -155,7 +155,21 @@ test('every view and transition on the board', async () => {
   await page.getByLabel('Name for timer 1', { exact: true }).fill('Deep work');
   assert.equal(await page.locator('.tc-name').first().textContent(), 'Deep work');
   assert.equal(await page.locator('.gt').first().textContent(), 'Deep work');
+  // the previous 7-day median line: a switch on every sample graph and one for all, off at first
+  assert.equal(await page.locator('.ptog').count(), 11);
+  assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 0);
+  assert.equal(await page.locator('.pline').count(), 0);
+  await page.locator('.grow .ptog').nth(2).click();
+  assert.equal(await page.locator('.grow').nth(2).locator('.pline').count() > 0, true, 'its own switch draws the line on that graph');
+  assert.equal(await page.locator('.grow:has(.pline)').count(), 1, 'and on no other');
+  assert.equal(await content(page.locator('.pnote')), 'Median of the previous 7 days');
+  await btn(page, 'Previous 7-day median on every chart').click();
+  assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 11);
+  assert.equal(await page.locator('.grow:has(.pline)').count(), 10);
   await look(page, 'v1-public');
+  await btn(page, 'Previous 7-day median on every chart').click();
+  assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), 0, 'all on, so the switch for all turns every one off');
+  assert.equal(await page.locator('.pline, .pdot, .pnote').count(), 0);
   await page.getByRole('button', { name: 'Clear Deep work' }).click();
   await text(page, 'Deep work goes back to 00:00:00.0.');
   await look(page, 'v9-dialog-clear');
@@ -387,6 +401,25 @@ test('every view and transition on the board', async () => {
   await page.locator('.grow.total .plot').hover();
   assert.match(await page.locator('.grow.total .gtip').textContent(), /^\w{3} \d{1,2} \w{3} · (\d+ h \d{2} m|\d+ m)$/);
   await text(page, 'a day, over 1 saved day in the last 30 days');
+  // the previous 7-day median: every switch off at first; the one for all sets every chart's
+  const every = btn(page, 'Previous 7-day median on every chart');
+  const pressed = () => page.locator('.ptog[aria-pressed="true"]').count();
+  assert.equal(await page.locator('.grow .ptog').count(), 9);
+  assert.equal(await pressed(), 0);
+  await every.click();
+  assert.equal(await pressed(), 10);
+  // the one saved day has no day before it: nothing to draw, and each label says so
+  assert.equal(await page.locator('.pline, .pdot').count(), 0);
+  assert.equal(await page.locator('.pnote').count(), 9);
+  assert.match(await content(page.locator('.pnote').first()), /^Median of the previous 7 days: nothing to draw yet/);
+  await page.locator('.grow .ptog').nth(1).click();
+  assert.equal(await every.getAttribute('aria-pressed'), 'false', 'one chart off: the switch for all reads off');
+  assert.equal(await pressed(), 8);
+  await every.click();
+  assert.equal(await pressed(), 10, 'not all on, so it turns every one on');
+  await every.click();
+  assert.equal(await pressed(), 0);
+  assert.equal(await page.locator('.pnote').count(), 0);
   await btn(page, 'All').click();
   await text(page, 'in all saved days');
   await page.getByRole('link', { name: 'Back to tracker' }).click();
@@ -424,6 +457,17 @@ test('every view and transition on the board', async () => {
   assert.equal(await page.locator('.tag.removed').count(), 1);
   await text(page, 'a day, over 2 saved days in the last 30 days');
   assert.equal(await page.locator('.grow.total .gdot').count(), 2);
+  // the second saved day follows the first, so its previous 7-day median is the first day's value
+  await page.locator('.grow.total .ptog').click();
+  assert.equal(await page.locator('.grow.total .pdot').count(), 1);
+  assert.equal(await content(page.locator('.grow.total .pnote')), 'Median of the previous 7 days');
+  assert.equal(await page.locator('.grow:not(.total) .pdot, .grow:not(.total) .pnote').count(), 0, 'the other charts stay off');
+  // range is kept by the page, and so are the switches when it changes
+  await btn(page, '90 days').click();
+  assert.equal(await page.locator('.grow.total .ptog').getAttribute('aria-pressed'), 'true');
+  await btn(page, '30 days').click();
+  await btn(page, 'Previous 7-day median on every chart').click();
+  assert.equal(await page.locator('.ptog[aria-pressed="true"]').count(), await page.locator('.ptog').count());
   await look(page, 'v11-charts');
 
   // ── 2 · Trackers list states, chart icon, Delete (after "Are you sure?") ──

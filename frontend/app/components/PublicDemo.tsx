@@ -4,8 +4,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { SIGN_IN_HREF } from '../../lib/api';
 import { DEMO_KEY, freshDemo, loadDemo, saveDemo } from '../../lib/demo';
 import { applyTimers, type TimerAction } from '../../lib/timers';
+import { toggleAll, toggleOne } from '../../lib/charts';
 import { dur, median } from '../../lib/format';
-import { SAMPLE_DAYS } from '../../lib/sample';
+import { SAMPLE_DAYS, SAMPLE_PREVIOUS } from '../../lib/sample';
 import type { Timer } from '../../lib/types';
 import { ConfirmDialog } from './Dialog';
 import { ControlBar, GraphRow, RenameGrid, TimerCard } from './parts';
@@ -22,6 +23,8 @@ type Confirm = { kind: 'clear'; id: number } | { kind: 'clear-all' } | null;
 export default function PublicDemo() {
   const [timers, setTimers] = useState<Timer[]>(freshDemo);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  // the sample graphs whose previous-week line is on, by timer id; off at first
+  const [previousOn, setPreviousOn] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     setTimers(loadDemo());
@@ -39,6 +42,9 @@ export default function PublicDemo() {
       return next;
     });
   }, []);
+
+  const keys = timers.map((t) => String(t.id));
+  const allOn = keys.every((k) => previousOn.has(k));
 
   const name = (id: number) => {
     const i = timers.findIndex((t) => t.id === id);
@@ -76,8 +82,14 @@ export default function PublicDemo() {
         onDeleteNames={() => act({ kind: 'delete-names' })}
       />
       <section className="gsec">
-        <div className="ps"><h3>What the charts look like</h3><span className="tag sample">Sample data</span></div>
-        <p className="gnote">Made-up days, one graph per timer, with the median beside each. Signed-in trackers draw these from your saved days.</p>
+        <div className="ps">
+          <h3>What the charts look like</h3>
+          <span className="tag sample">Sample data</span>
+          <button type="button" className="ptog" aria-pressed={allOn} onClick={() => setPreviousOn((on) => toggleAll(keys, on))}>
+            <span className="psw" aria-hidden="true" />Previous 7-day median on every chart
+          </button>
+        </div>
+        <p className="gnote">Made-up days, one graph per timer, with the median beside each. Each graph’s switch adds a solid line: the median of the 7 days before each day. Signed-in trackers draw these from your saved days.</p>
         {timers.map((t, i) => {
           const points = SAMPLE_DAYS[i];
           const nums = points.filter((v): v is number => v !== null);
@@ -92,6 +104,9 @@ export default function PublicDemo() {
               from="Day 1"
               to="Day 30"
               sample
+              previous={SAMPLE_PREVIOUS[i]}
+              showPrevious={previousOn.has(String(t.id))}
+              onTogglePrevious={() => setPreviousOn((on) => toggleOne(String(t.id), on))}
             />
           );
         })}
