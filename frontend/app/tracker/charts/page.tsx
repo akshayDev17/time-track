@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ApiError, getHistory, getMe, isSignedOut, SIGN_IN_HREF } from '../../../lib/api';
-import { charts, medianNote, type Range } from '../../../lib/charts';
+import { charts, medianNote, toggleAll, toggleOne, type Range } from '../../../lib/charts';
 import { dateLabel } from '../../../lib/format';
 import { homeHref, slugOf, trackerHref } from '../../../lib/paths';
 import type { HistoryResponse } from '../../../lib/types';
@@ -23,6 +23,8 @@ export default function ChartsPage() {
   const [history, setHistory] = useState<HistoryResponse | null>(null);
   const [problem, setProblem] = useState<'missing' | 'expired' | string | null>(null);
   const [range, setRange] = useState<Range>(30);
+  // the graphs whose previous-week line is on; every graph starts off, and a reload resets it
+  const [previousOn, setPreviousOn] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     const s = slugOf(window.location.pathname);
@@ -42,6 +44,9 @@ export default function ChartsPage() {
   const name = history?.name ?? 'Tracker';
   const tail = [{ label: 'Trackers', href: homeHref() }, { label: name, href: slug ? trackerHref(slug) : undefined }, { label: 'Charts' }];
   const data = history ? charts(history, range) : null;
+  const graphs = data ? [data.total, ...data.timers] : [];
+  const keys = graphs.map((g) => g.key);
+  const allOn = keys.length > 0 && keys.every((k) => previousOn.has(k));
 
   return (
     <div className="pw">
@@ -60,12 +65,17 @@ export default function ChartsPage() {
                   <button type="button" key={String(r)} aria-pressed={range === r} onClick={() => setRange(r)}>{label}</button>
                 ))}
               </div>
+              {data && (
+                <button type="button" className="ptog" aria-pressed={allOn} onClick={() => setPreviousOn((on) => toggleAll(keys, on))}>
+                  <span className="psw" aria-hidden="true" />Previous 7-day median on every chart
+                </button>
+              )}
               <a className="btn ghost sm" href={trackerHref(history.slug)}>Back to tracker</a>
             </div>
           </div>
-          <p className="gnote">The total of every timer comes first, then one graph per timer, all on the same dates. Each circle is a saved day; hover or tap one to read it. The dashed line is the median.</p>
+          <p className="gnote">The total of every timer comes first, then one graph per timer, all on the same dates. Each circle is a saved day; hover or tap one to read it. The dashed line is the median. Each graph’s switch adds a solid line: the median of the 7 days before each saved day.</p>
           {data ? (
-            [data.total, ...data.timers].map((g) => (
+            graphs.map((g) => (
               <GraphRow
                 key={g.key}
                 title={g.title}
@@ -76,6 +86,9 @@ export default function ChartsPage() {
                 from={data.from}
                 to={data.to}
                 total={g.timer === null}
+                previous={g.previous}
+                showPrevious={previousOn.has(g.key)}
+                onTogglePrevious={() => setPreviousOn((on) => toggleOne(g.key, on))}
                 removed={g.timer?.removed_on != null}
                 sub={g.timer?.removed_on ? `Removed ${dateLabel(g.timer.removed_on)}. Its saved days stay.` : undefined}
               />

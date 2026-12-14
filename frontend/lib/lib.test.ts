@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dateLabel, displayPieces, dur, median, timeParts, untilLabel } from './format.ts';
+import { dateLabel, dateOf, dayNumber, displayPieces, dur, median, timeParts, untilLabel } from './format.ts';
 import { clockTime, dayStamp, localDate, momentLabel, zoneLabel, zoneMidnight } from './zones.ts';
 import { cardClock, cardMode, dayPanel, listPill, settled, trackerView } from './views.ts';
-import { charts, medianNote, rangeDays } from './charts.ts';
+import { charts, hoursToFit, medianNote, previousWeekMedian, rangeDays, toggleAll, toggleOne } from './charts.ts';
 import { freshDemo, parseDemo } from './demo.ts';
 import { applyTimers } from './timers.ts';
 import { SAMPLE_DAYS } from './sample.ts';
@@ -233,6 +233,114 @@ test('charts: a removed timer draws nothing after its last saved day', () => {
   assert.equal(removed.saved, 1);
   assert.equal(medianNote(2, 30), 'a day, over 2 saved days in the last 30 days');
   assert.equal(medianNote(0, 'all'), 'No saved days in all saved days');
+});
+
+// ── the previous week's median line ──────────────────────────────────────────
+
+test('previous week: the 7 days before a date, the date itself and day 8 left out', () => {
+  // days 1..9 hold 10, 20, ..., 90; the 9th looks back to days 2..8, the 8th to days 1..7
+  const values = new Map(Array.from({ length: 9 }, (_, i) => [i + 1, (i + 1) * 10]));
+  const out = previousWeekMedian(values, [1, 2, 8, 9]);
+  // 2nd: day 1 alone = 10. 8th: days 1..7 = 10..70, median 40. 9th: days 2..8 = 20..80, median 50;
+  // day 1 is 8 days back and stays out (with it the median of 10..80 would be 45)
+  assert.deepEqual(out, [null, 10, 40, 50]);
+});
+
+test('previous week: an unsaved day is not counted, nor drawn', () => {
+  // saved: 1st=10, 2nd=30, 4th=50, 5th=7 (the 3rd was not saved)
+  const values = new Map([[1, 10], [2, 30], [4, 50], [5, 7]]);
+  assert.deepEqual(previousWeekMedian(values, [1, 2, 3, 4, 5]), [null, 10, null, 20, 30]);
+  // 4th: days 1 and 2 only, median 20; 5th: days 1, 2, 4 = 10, 30, 50, median 30
+});
+
+test('previous week: an even number of days averages the middle two; one day is its own median', () => {
+  const values = new Map([[1, 10], [2, 20], [3, 40], [4, 100], [5, 0]]);
+  // 5th looks back at 10, 20, 40, 100: (20 + 40) / 2
+  assert.deepEqual(previousWeekMedian(values, [2, 5]), [10, 30]);
+});
+
+test('previous week: the window reaches before the range start', () => {
+  const values = new Map([[1, 60], [3, 120], [5, 30], [10, 90]]);
+  // axis starts on the 10th: its window is days 3..9 = 120 and 30
+  assert.deepEqual(previousWeekMedian(values, [10]), [75]);
+});
+
+test('previous week: the charts line on a 30 day view reads the saved days before the view starts', () => {
+  // saved every 2nd day from 1 Nov to 5 Dec: 18 days, 10 + n minutes on the nth
+  const days: HistoryResponse['days'] = [];
+  for (let n = 0; n < 18; n++) {
+    const date = dateOf(dayNumber('2026-11-01') + 2 * n);
+    days.push({ date, tz_label: 'Pune (IST)', values: { '1': (10 + n) * M } });
+  }
+  const h: HistoryResponse = { now_ms: NOW, name: 'Day', slug: 'day', timers: [{ id: 1, name: 'T', number: 1, removed_on: null }], days };
+  // last saved day: 1 Nov + 34 = 5 Dec; the 30 day view starts 6 Nov, which is not a saved day; its first saved day is 7 Nov (n = 3)
+  const c = charts(h, 30)!;
+  const first = c.timers[0].points.findIndex((v) => v !== null);
+  assert.equal(c.timers[0].points[first], 13); // n = 3, 7 Nov
+  // 7 Nov looks back at 31 Oct..6 Nov: saved days 1, 3, 5 Nov = 10, 11, 12 → 11, three days before the view starts
+  assert.equal(c.timers[0].previous[first], 11);
+  assert.equal(c.timers[0].previous.length, 30);
+  // on a date with no saved day nothing is drawn
+  assert.equal(c.timers[0].previous[first - 1], null);
+  // the total reads the same days here
+  assert.equal(c.total.previous[first], 11);
+});
+
+test('previous week: a timer added mid-history counts only the days it existed, a removed timer stops drawing', () => {
+  // timer 1 since the 1st; timer 2 added on the 4th; timer 3 removed after the 5th
+  const days = [1, 2, 3, 4, 5, 6, 7].map((d) => ({
+    date: `2026-11-0${d}`, tz_label: 'Pune (IST)',
+    values: { '1': 10 * d * M, ...(d >= 4 ? { '2': 5 * M * (d - 3) } : {}), ...(d <= 5 ? { '3': 30 * M } : {}) } as Record<string, number>,
+  }));
+  const timers = [
+    { id: 1, name: 'A', number: 1, removed_on: null },
+    { id: 2, name: 'B', number: 2, removed_on: null },
+    { id: 3, name: 'C', number: null, removed_on: '2026-11-06' },
+  ];
+  const c = charts({ now_ms: NOW, name: 'Day', slug: 'day', timers, days }, 'all')!;
+  assert.deepEqual(c.timers[0].previous, [null, 10, 15, 20, 25, 30, 35]);
+  // B: drawn as 0 on the 1st..3rd, but those days do not count and have no line; the 4th has no day before it; the 5th looks at the 4th (5), the 6th at 5 and 10, the 7th at 5, 10, 15
+  assert.deepEqual(c.timers[1].points, [0, 0, 0, 5, 10, 15, 20]);
+  assert.deepEqual(c.timers[1].previous, [null, null, null, null, 5, 7.5, 10]);
+  // C: 30 on the 1st..5th, nothing after
+  assert.deepEqual(c.timers[2].previous, [null, 30, 30, 30, 30, null, null]);
+  // Total: the sums 40, 50, 60, 75, 90, 75, 90 (the removed timer's days count while saved)
+  assert.deepEqual(c.total.points, [40, 50, 60, 75, 90, 75, 90]);
+  // 3rd: 40, 50 → 45; 5th: 40, 50, 60, 75 → (50 + 60) / 2; 7th: 40, 50, 60, 75, 90, 75 → (60 + 75) / 2
+  assert.deepEqual(c.total.previous, [null, 40, 45, 50, 55, 60, 67.5]);
+});
+
+test('previous week: the demo sample days feed the same function by day index', () => {
+  const sample = SAMPLE_DAYS[0];
+  const values = new Map(sample.flatMap((v, i) => (v === null ? [] : [[i, v] as [number, number]])));
+  const out = previousWeekMedian(values, sample.map((_, i) => i));
+  out.forEach((v, i) => {
+    if (sample[i] === null || i === 0) return;
+    const window = sample.slice(Math.max(0, i - 7), i).filter((x): x is number => x !== null);
+    assert.equal(v, median(window));
+  });
+  assert.equal(out[0], null);
+});
+
+test('previous week: the scale grows to hold a line that stands above every point shown', () => {
+  // a 30 day view whose days run 20 to 50 minutes fits in 1 hour
+  assert.equal(hoursToFit([20, null, 50, 35]), 1);
+  assert.equal(hoursToFit([60]), 1);
+  assert.equal(hoursToFit([61]), 2);
+  assert.equal(hoursToFit([null, null]), 1);
+  // the days before the view ran to 150 minutes, so the line starts at 150: 3 hours hold it
+  assert.equal(hoursToFit([20, null, 50, 35, 150, null, 95, 40]), 3);
+});
+
+test('the global toggle: all on turns all off, anything else turns all on', () => {
+  const keys = ['total', '1', '2'];
+  assert.deepEqual([...toggleAll(keys, new Set())], keys);
+  assert.deepEqual([...toggleAll(keys, new Set(['1']))], keys);
+  assert.deepEqual([...toggleAll(keys, new Set(keys))], []);
+  assert.deepEqual([...toggleAll(keys, new Set([...keys, 'gone']))], []);
+  // one chart's own toggle stays free after that
+  assert.deepEqual([...toggleOne('1', new Set(keys))], ['total', '2']);
+  assert.deepEqual([...toggleOne('1', new Set())], ['1']);
 });
 
 // ── the public demo ──────────────────────────────────────────────────────────

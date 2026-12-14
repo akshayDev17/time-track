@@ -9,6 +9,9 @@
  * line still starts where the others do, but its median counts only the days it existed. A
  * removed timer draws nothing after its last saved day. The Total graph is the sum of every
  * saved value of each day, with its median over the saved days.
+ *
+ * Each graph also carries the line of the previous week's median (`previous`): see
+ * `previousWeekMedian`.
  */
 import { dateLabel, dateOf, dayNumber, dur, median } from './format.ts';
 import type { HistoryResponse, HistoryTimer } from './types.ts';
@@ -27,6 +30,8 @@ export type Graph = {
   median: number | null;
   /** The saved days the median counts. */
   saved: number;
+  /** The median of the 7 days before each axis date (`previousWeekMedian`); null where nothing is drawn. */
+  previous: (number | null)[];
 };
 
 export type Charts = { from: string; to: string; total: Graph; timers: Graph[] };
@@ -47,9 +52,10 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
   const byDay = new Map(history.days.map((d) => [dayNumber(d.date), d.values]));
   const axis = Array.from({ length: end - start + 1 }, (_, i) => start + i);
 
+  const sumOf = (values: Record<string, number>) => Object.values(values).reduce((a, b) => a + b, 0) / 60000;
   const totalPoints = axis.map((day) => {
     const values = byDay.get(day);
-    return values ? Object.values(values).reduce((a, b) => a + b, 0) / 60000 : null;
+    return values ? sumOf(values) : null;
   });
   const total: Graph = {
     key: 'total',
@@ -58,6 +64,8 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
     points: totalPoints,
     tips: axis.map((day, i) => tip(day, totalPoints[i] === null ? 'not saved' : dur(totalPoints[i]!))),
     ...counted(totalPoints),
+    // the window reaches back past the axis, so it reads every saved day, not just the visible ones
+    previous: previousWeekMedian(new Map([...byDay].map(([day, values]) => [day, sumOf(values)])), axis),
   };
 
   const timers = history.timers.map((timer): Graph => {
@@ -65,6 +73,8 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
     const own = history.days.filter((d) => d.values[id] !== undefined).map((d) => dayNumber(d.date));
     const firstOwn = own.length ? Math.min(...own) : Infinity;
     const lastOwn = timer.removed_on === null ? Infinity : own.length ? Math.max(...own) : -Infinity;
+    // every saved day the timer existed on, whether or not it is on the axis
+    const existed = new Map([...byDay].filter(([day]) => day >= firstOwn && day <= lastOwn).map(([day, values]) => [day, (values[id] ?? 0) / 60000]));
     const points: (number | null)[] = [];
     const tips: string[] = [];
     const mine: (number | null)[] = [];
@@ -92,10 +102,51 @@ export function charts(history: HistoryResponse, range: Range): Charts | null {
       points,
       tips,
       ...counted(mine),
+      previous: previousWeekMedian(existed, axis),
     };
   });
 
   return { from: dateLabel(dateOf(start)), to: dateLabel(dateOf(end)), total, timers };
+}
+
+/**
+ * The line of the previous week's median: for each date in `axis` (day numbers), the median of
+ * the counted values on the 7 days before it (d - 7 to d - 1; the date itself is left out).
+ * `values` holds a graph's counted days by day number, the whole history and not only the
+ * visible axis, so the first dates of a 30 or 90 day view still read the days before the
+ * range. A date that is not in `values` has no point and gets null, and so does a date whose
+ * 7 days hold no counted day.
+ */
+export function previousWeekMedian(values: Map<number, number>, axis: number[]): (number | null)[] {
+  return axis.map((day) => {
+    if (!values.has(day)) return null;
+    const week: number[] = [];
+    for (let back = 1; back <= 7; back++) {
+      const v = values.get(day - back);
+      if (v !== undefined) week.push(v);
+    }
+    return median(week);
+  });
+}
+
+/** The hours a graph's scale reaches: the whole hour at or above the largest value drawn, 1 at least. */
+export function hoursToFit(minutes: (number | null)[]): number {
+  return Math.max(1, Math.ceil(Math.max(0, ...minutes.filter((v): v is number => v !== null)) / 60));
+}
+
+/** One chart's toggle: its key leaves `on` if it is there, joins it if not. */
+export function toggleOne(key: string, on: ReadonlySet<string>): Set<string> {
+  const next = new Set(on);
+  if (!next.delete(key)) next.add(key);
+  return next;
+}
+
+/**
+ * The global toggle: with every chart's line on it turns them all off, otherwise all on.
+ * `on` holds the keys of the charts whose line is on; `keys` is every chart on the page.
+ */
+export function toggleAll(keys: string[], on: ReadonlySet<string>): Set<string> {
+  return keys.every((k) => on.has(k)) ? new Set() : new Set(keys);
 }
 
 function counted(points: (number | null)[]): { median: number | null; saved: number } {

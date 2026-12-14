@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { hoursToFit } from '../../lib/charts';
 import { displayPieces, dur } from '../../lib/format';
 import { elapsedAt, isRunning, MAX_TIMERS, type CardMode, type Pill as PillT } from '../../lib/views';
 import type { Timer } from '../../lib/types';
@@ -210,10 +211,12 @@ function runs(points: (number | null)[]): [number, number][][] {
 /**
  * One graph: a line through each day's minutes with a circle on every drawn day (`null` draws
  * nothing and breaks the line), the dashed median, and its median card beside it. Hover or a
- * tap shows a day's date and value.
+ * tap shows a day's date and value. A switch on its row adds a solid line of the previous
+ * week's median (`previous`, from lib/charts.ts) and its note on the median card; the page
+ * holds whether it is on. With the switch off the graph is drawn exactly as it is without it.
  */
 export function GraphRow({
-  title, points, tips, median, medianNote, from, to, sub, removed, sample, total,
+  title, points, tips, median, medianNote, from, to, sub, removed, sample, total, previous, showPrevious, onTogglePrevious,
 }: {
   title: string;
   points: (number | null)[];
@@ -226,6 +229,9 @@ export function GraphRow({
   removed?: boolean;
   sample?: boolean;
   total?: boolean;
+  previous: (number | null)[];
+  showPrevious: boolean;
+  onTogglePrevious: () => void;
 }) {
   const plot = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
@@ -250,8 +256,9 @@ export function GraphRow({
   }, [at]);
 
   const n = points.length;
-  const values = points.filter((v): v is number => v !== null);
-  const maxH = Math.max(1, Math.ceil(Math.max(0, ...values) / 60));
+  // the previous-week line reads days before the first date shown, so it can stand above
+  // every point here: while it is on, the scale holds it too
+  const maxH = hoursToFit(showPrevious ? [...points, ...previous] : points);
   const top = maxH * 60;
   const mid = maxH / 2;
   const step = n > 1 ? (width - 2 * PAD_X) / (n - 1) : 0;
@@ -280,6 +287,9 @@ export function GraphRow({
           <span className="gt">{title}</span>
           {removed && <span className="tag removed">Removed</span>}
           {sample && <span className="tag sample">Sample</span>}
+          <button type="button" className="ptog" aria-pressed={showPrevious} onClick={onTogglePrevious}>
+            <span className="psw" aria-hidden="true" />Previous 7-day median
+          </button>
           {sub && <span className="gsub">{sub}</span>}
         </div>
         <div className="chart">
@@ -297,6 +307,13 @@ export function GraphRow({
               <line className="gl" x1="0" x2={width} y1={y(mid * 60)} y2={y(mid * 60)} />
               {median !== null && <line className="medl" x1="0" x2={width} y1={y(median)} y2={y(median)} />}
               {at !== null && <line className="gcur" x1={x(at)} x2={x(at)} y1="0" y2={PLOT_H} />}
+              {showPrevious && runs(previous).map((run) =>
+                run.length > 1 ? (
+                  <polyline key={run[0][0]} className="pline" points={run.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
+                ) : (
+                  <circle key={run[0][0]} className="pdot" cx={x(run[0][0])} cy={y(run[0][1])} r="2.5" />
+                ),
+              )}
               {runs(points).map((run) => (
                 <polyline key={run[0][0]} className={`gline${removed ? ' rm' : ''}`} points={run.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} />
               ))}
@@ -319,6 +336,12 @@ export function GraphRow({
         <span className="k">{total ? 'Median total' : 'Median'}</span>
         <span className="v">{median !== null ? dur(median) : '–'}</span>
         <span className="s">{medianNote}</span>
+        {showPrevious && (
+          <span className="s pnote">
+            <span className="pleg" aria-hidden="true" />
+            {previous.some((v) => v !== null) ? 'Median of the previous 7 days' : 'Median of the previous 7 days: nothing to draw yet, no day here has a saved day in the 7 days before it'}
+          </span>
+        )}
       </div>
     </div>
   );
