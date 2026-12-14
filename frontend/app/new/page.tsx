@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createTracker, getMe, isSignedOut, SIGN_IN_HREF } from '../../lib/api';
 import { homeHref, trackerHref } from '../../lib/paths';
 import { MAX_TIMERS } from '../../lib/views';
@@ -8,7 +8,10 @@ import Masthead from '../components/Masthead';
 
 /** New tracker (view 3): a name and 1 to 15 timers, starting at 10 like the reference (B4). */
 export default function NewTracker() {
-  const [name, setName] = useState('');
+  // The name is read from the field itself, not kept in state. This form is in the page's HTML
+  // and can be typed in before its scripts have run; text typed then never reaches a state, and
+  // a field React controls is blanked on its next render. React never writes to this one.
+  const name = useRef<HTMLInputElement>(null);
   const [count, setCount] = useState(10);
   const [email, setEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +23,7 @@ export default function NewTracker() {
 
   const create = () => {
     setBusy(true);
-    createTracker(name, count).then(
+    createTracker(name.current?.value ?? '', count).then(
       (r) => window.location.assign(trackerHref(r.tracker.slug)),
       (e) => {
         setBusy(false);
@@ -42,7 +45,7 @@ export default function NewTracker() {
         <h2>New tracker</h2>
         <div className="fld">
           <label htmlFor="nt-name">Name</label>
-          <input id="nt-name" className="inp" type="text" value={name} maxLength={60} placeholder="e.g. Workday" onChange={(e) => setName(e.target.value)} />
+          <input id="nt-name" className="inp" type="text" ref={name} defaultValue="" maxLength={60} placeholder="e.g. Workday" />
         </div>
         <div className="fld">
           <span className="flab">Timers</span>

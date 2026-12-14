@@ -474,8 +474,22 @@ test('every view and transition on the board', async () => {
   await page.locator('.sp-trail').getByRole('link', { name: 'Trackers' }).click();
   await text(page, 'Your trackers');
   assert.match(await content(page.locator('.trk', { hasText: 'Workday' }).locator('.pill')), /^Saved · \w{3} \d{1,2} \w{3}$/);
+  // The form is in the page's HTML, so a name can be typed before the page's scripts have run,
+  // and it must still be the tracker's name. The scripts are held back until the name is in.
+  const SCRIPTS = '**/_next/static/**/*.js';
+  let letScriptsRun;
+  const scriptsHeld = new Promise((go) => (letScriptsRun = go));
+  await page.route(SCRIPTS, async (route) => {
+    await scriptsHeld;
+    await route.continue();
+  });
   await page.getByRole('link', { name: 'New tracker' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Reading');
+  assert.equal(await page.locator('.uname').count(), 0, 'no script has run yet: the masthead does not know who is signed in');
+  letScriptsRun();
+  await text(page, 'owner@example.com'); // the scripts ran and the form was drawn again
+  await page.unroute(SCRIPTS);
+  assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Reading', 'a name typed before the scripts ran stays in the field');
   await btn(page, 'Create tracker').click();
   await page.waitForURL(/\/time-track\/reading$/);
   await page.getByRole('link', { name: 'Trackers' }).first().click();
